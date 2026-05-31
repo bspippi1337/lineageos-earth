@@ -1,0 +1,74 @@
+name: Build LineageOS earth (Free)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: LineageOS branch
+        required: true
+        default: 'lineage-23.2'
+      clean:
+        description: Clean previous output? (true/false)
+        default: 'false'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore cache (repo + ccache + out)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/android/lineage/.repo
+            ~/android/lineage/out
+            ~/.ccache
+          key: earth-${{ github.event.inputs.branch }}-${{ github.run_number }}
+          restore-keys: |
+            earth-${{ github.event.inputs.branch }}-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf openjdk-11-jdk-headless python-is-python3 rsync schedtool squashfs-tools xxd zip
+          mkdir -p ~/bin
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod +x ~/bin/repo
+          echo 'export PATH=~/bin:$PATH' >> $GITHUB_ENV
+          ccache -M 6G && ccache -o compression=true
+
+      - name: Repo init + sync
+        run: |
+          mkdir -p ~/android/lineage
+          cd ~/android/lineage
+          if [ ! -d .repo ]; then
+            repo init -u https://github.com/LineageOS/android.git -b ${{ github.event.inputs.branch }} --git-lfs --no-clone-bundle
+          fi
+          repo sync -j2 --force-sync --no-tags --prune
+
+      - name: Breakfast + Build
+        run: |
+          cd ~/android/lineage
+          source build/envsetup.sh
+          croot
+          breakfast earth
+
+          if [ "${{ github.event.inputs.clean }}" = "true" ]; then
+            make clean || true
+          fi
+
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          brunch earth -j2 || true
+
+      - name: Upload build (hvis den ble ferdig)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lineage-earth-${{ github.event.inputs.branch }}
+          path: ~/android/lineage/out/target/product/earth/lineage-*.zip
+          retention-days: 5
